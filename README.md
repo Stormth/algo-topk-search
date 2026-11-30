@@ -9,15 +9,70 @@ Top-k 特征重叠检索工具：给定参考对象数据库与查询特征集�
 - C++17 编译器（测试环境：g++ 8.1.0 / MinGW-w64，Windows）
 - 无第三方依赖
 
-## 编译
+## 快速开始（分步操作）
 
-```bash
-g++ -O2 -std=c++17 -o bin/search.exe src/main.cpp
+以下命令均在 **PowerShell** 中执行（按 `Win + R`，输入 `powershell`，回车打开）。
+
+### 第 1 步：进入项目文件夹
+
+```powershell
+cd "D:\Study\高级算法设计与分析\大作业\search_tool"
 ```
 
-## 运行
+`cd` 即"进入该文件夹"。回车后提示符显示 `search_tool` 即成功。
 
-```bash
+### 第 2 步：编译（生成可运行的程序）
+
+```powershell
+g++ -O2 -std=c++17 -o bin\search.exe src\main.cpp
+```
+
+含义：用 g++ 把源代码 `src\main.cpp` 编译成程序 `bin\search.exe`。
+
+- 什么都不显示 = 成功
+- **只有改过代码后**才需要重新执行；`bin\search.exe` 已编译好时可跳过
+
+### 第 3 步：运行小样例
+
+```powershell
+bin\search.exe --db data\sample\reference.tsv --query data\sample\queries.tsv --k 4 --out data\sample\results.tsv
+```
+
+含义：运行程序——`--db` 指定数据库文件，`--query` 指定查询文件，`--k 4` 每个查询取前 4 名，`--out` 指定结果输出到哪。
+
+回车后输出：
+
+```
+done: 3 refs, 2 queries, k=4
+```
+
+### 第 4 步：查看结果
+
+```powershell
+Get-Content data\sample\results.tsv
+```
+
+```
+query_id	rank	ref_id	overlap
+Q1	1	R2	3
+Q1	2	R1	2
+Q2	1	R3	2
+Q2	2	R1	1
+```
+
+即：查询 Q1 与对象 R2 共有 3 个特征排第 1，与 R1 共有 2 个特征排第 2……
+
+### 第 5 步（可选）：跑课程大数据
+
+```powershell
+bin\search.exe --db ..\student_data\01_search\medium_10k\reference.tsv --query ..\student_data\01_search\medium_10k\queries.tsv --k 4 --out results_medium.tsv
+```
+
+`..\` 表示上一级目录（课程数据包 `student_data` 与本项目同级）。
+
+## 参数说明
+
+```powershell
 bin\search.exe --db <reference.tsv> --query <queries.tsv> --k <N> --out <results.tsv>
 ```
 
@@ -27,12 +82,6 @@ bin\search.exe --db <reference.tsv> --query <queries.tsv> --k <N> --out <results
 | `--query` | 查询文件（TSV） |
 | `--k` | 每个查询返回的最匹配对象数（正整数，默认 4） |
 | `--out` | 输出结果文件（省略则打印到标准输出） |
-
-### 示例
-
-```bash
-bin\search.exe --db data/sample/reference.tsv --query data/sample/queries.tsv --k 4 --out data/sample/results.tsv
-```
 
 ## 输入格式
 
@@ -81,8 +130,8 @@ Q1	2	R1	2
 
 验证：
 
-```bash
-bin\search.exe --db data/sample/reference.tsv --query data/sample/queries.tsv --k 4 --out data/sample/results.tsv
+```powershell
+bin\search.exe --db data\sample\reference.tsv --query data\sample\queries.tsv --k 4 --out data\sample\results.tsv
 # results.tsv 与 expected_results.tsv 逐行一致
 ```
 
@@ -95,10 +144,8 @@ bin\search.exe --db data/sample/reference.tsv --query data/sample/queries.tsv --
 | medium_10k | 10,000 | 200 | 40 |
 | large_100k | 100,000 | 500 | 60 |
 
-```bash
-bin\search.exe --db student_data/01_search/medium_10k/reference.tsv \
-               --query student_data/01_search/medium_10k/queries.tsv \
-               --k 4 --out results_medium.tsv
+```powershell
+bin\search.exe --db ..\student_data\01_search\medium_10k\reference.tsv --query ..\student_data\01_search\medium_10k\queries.tsv --k 4 --out results_medium.tsv
 ```
 
 ## 实验记录：暴力基线耗时
