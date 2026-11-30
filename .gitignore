@@ -1,0 +1,9 @@
+# build artifacts
+bin/
+*.exe
+*.o
+*.obj
+
+# local outputs
+results_*.tsv
+data/sample/results.tsv
