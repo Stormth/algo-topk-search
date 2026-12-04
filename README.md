@@ -2,11 +2,14 @@
 
 Top-k 特征重叠检索工具：给定参考对象数据库与查询特征集合，返回共同特征数最多的前 k 个对象。
 
-当前版本为**暴力基线（bruteforce）**：对每个查询扫描全部参考对象并计算特征交集大小，用于验证正确性与记录性能基线，后续将加入倒排索引优化版。
+仓库提供两个可执行版本，**命令行参数与输出格式完全一致**，可直接对拍：
+
+- **暴力基线（bruteforce，`src/main.cpp`）**：对每个查询扫描全部参考对象并计算特征交集大小，用于验证正确性与记录性能基线。
+- **前缀树索引版（trie index，`src/topk_index.cpp`）**：只把查询特征插入字母树，参考库只扫一遍即可给所有查询计分；10 万级数据耗时约 0.77 s，比基线快约 60 倍。
 
 ## 环境要求
 
-- C++17 编译器（测试环境：g++ 8.1.0 / MinGW-w64，Windows）
+- C++17 编译器（测试环境：g++ 8.1.0 / MinGW-w64，Windows；另在 macOS + Apple clang 上验证）
 - 无第三方依赖
 
 ## 快速开始（分步操作）
@@ -65,10 +68,10 @@ Q2	2	R1	1
 ### 第 5 步（可选）：跑课程大数据
 
 ```powershell
-bin\search.exe --db ..\student_data\01_search\medium_10k\reference.tsv --query ..\student_data\01_search\medium_10k\queries.tsv --k 4 --out results_medium.tsv
+bin\search.exe --db student_data\01_search\medium_10k\reference.tsv --query student_data\01_search\medium_10k\queries.tsv --k 4 --out results_medium.tsv
 ```
 
-`..\` 表示上一级目录（课程数据包 `student_data` 与本项目同级）。
+`student_data\` 是仓库内的课程数据目录（`medium_10k`、`large_100k` 两套）。
 
 ## 参数说明
 
@@ -137,15 +140,17 @@ bin\search.exe --db data\sample\reference.tsv --query data\sample\queries.tsv --
 
 ## 测试数据
 
-大规模数据由课程提供（`student_data/01_search/`，不入库）：
+大规模数据由课程提供，现已随仓库提交在 `student_data/01_search/`（提交 `e98f500`）：
 
 | 数据集 | 参考对象 | 查询数 | 每对象特征数 |
 |---|---|---|---|
 | medium_10k | 10,000 | 200 | 40 |
 | large_100k | 100,000 | 500 | 60 |
 
+数据说明（见各目录下 `README.txt`）：每个查询含 45 个目标特征 + 10 个噪声特征，干扰项分别共享 30 / 20 / 10 个特征；按分数降序、同分按 `ref_id` 升序取前 4。
+
 ```powershell
-bin\search.exe --db ..\student_data\01_search\medium_10k\reference.tsv --query ..\student_data\01_search\medium_10k\queries.tsv --k 4 --out results_medium.tsv
+bin\search.exe --db student_data\01_search\medium_10k\reference.tsv --query student_data\01_search\medium_10k\queries.tsv --k 4 --out results_medium.tsv
 ```
 
 ## 实验记录：暴力基线耗时
@@ -159,13 +164,56 @@ bin\search.exe --db ..\student_data\01_search\medium_10k\reference.tsv --query .
 
 正确性抽查：large_100k 上 500 个查询的 rank 1 均为 overlap = 45（与数据包埋入的目标特征数一致）。
 
+## 索引版：前缀树（trie）
+
+`src/topk_index.cpp` 是索引版实现，命令行参数与输出格式和暴力版完全一致。
+
+### 思路
+
+只索引"查询里出现过的特征"，不给整个参考库建索引：
+
+1. 把 `queries.tsv` 的每个特征插入一棵字母树；字符串走完的那个节点上挂 query_id 列表（表示"该特征被哪些查询需要"）
+2. 顺序扫描 `reference.tsv`：每个参考对象的每个特征拿去树上逐字符走，走到终端节点就说明命中了某个查询要的特征 → 给对应查询对该对象计 +1
+3. 每个查询用大小为 k 的小顶堆保留前 k 名（分数相同按 `ref_id` 升序）
+
+索引规模只和查询特征有关：large_100k 上 500 个查询共 27,500 个特征，插入后 53,479 个树节点。
+
+### 编译与运行
+
+```powershell
+g++ -O2 -std=c++17 -o bin\topk_index.exe src\topk_index.cpp
+
+bin\topk_index.exe --db student_data\01_search\large_100k\reference.tsv --query student_data\01_search\large_100k\queries.tsv --k 4 --out results_large.tsv
+```
+
+### 与基线对拍
+
+```powershell
+bin\search.exe     --db student_data\01_search\large_100k\reference.tsv --query student_data\01_search\large_100k\queries.tsv --k 4 --out results_bf.tsv
+bin\topk_index.exe --db student_data\01_search\large_100k\reference.tsv --query student_data\01_search\large_100k\queries.tsv --k 4 --out results_ix.tsv
+fc /b results_bf.tsv results_ix.tsv
+```
+
+实测两份结果逐字节一致，且与 `data/large_100k_results.tsv`、`data/medium_10k_results.tsv` 也完全一致。
+
+### 性能对比
+
+同一台机器（macOS arm64，Apple clang -O2）实测；Windows 上基线 65.45 s 与本机 48.66 s 同量级，加速比可类比。原始数据见 `experiments/indexed_timing.tsv`。
+
+| 数据集 | 暴力版 | 索引版 | 加速 | 峰值内存（暴力 / 索引） |
+|---|---|---|---|---|
+| medium_10k（10,000 × 200） | 1.24 s | **0.050 s** | 25× | 24 MB / 4.6 MB |
+| large_100k（100,000 × 500） | 48.66 s | **0.77 s** | 63× | 247 MB / 14 MB |
+
 ## 目录结构
 
 ```
 search_tool/
 ├── src/main.cpp              # 源码（暴力基线）
-├── bin/search.exe            # 编译产物（不入库）
+├── src/topk_index.cpp        # 源码（前缀树索引版）
+├── bin/                      # 编译产物（不入库）
 ├── data/sample/              # 样例输入与标准答案
+├── student_data/01_search/   # 课程大规模数据（medium_10k、large_100k）
 ├── experiments/              # 实验记录（耗时等）
 └── README.md
 ```
@@ -173,6 +221,6 @@ search_tool/
 ## 路线图
 
 - [x] 暴力基线：跑通样例与大规模数据，记录耗时
-- [ ] 倒排索引：预处理建索引 + 查询计票，与基线对拍正确性
-- [ ] Top-k 优化（阈值剪枝 / 堆选择）
-- [ ] 预处理时间 / 查询时间 / 内存对比实验与报告
+- [x] 前缀树索引：预处理建索引 + 扫描计票，与基线逐字节对拍一致
+- [x] Top-k 优化：大小为 k 的堆选择
+- [x] 预处理时间 / 查询时间 / 内存对比实验（见 `experiments/indexed_timing.tsv`）

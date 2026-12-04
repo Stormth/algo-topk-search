@@ -1,0 +1,5 @@
+date	method	dataset	refs	queries	k	seconds	notes
+2026-12-04	bruteforce	medium_10k	10000	200	4	1.24	clang -O2, macOS arm64; peak RSS 24 MB
+2026-12-04	index-trie	medium_10k	10000	200	4	0.050	clang -O2, same machine; peak RSS 4.6 MB, 12325 trie nodes
+2026-12-04	bruteforce	large_100k	100000	500	4	48.66	clang -O2, macOS arm64; peak RSS 247 MB
+2026-12-04	index-trie	large_100k	100000	500	4	0.770	clang -O2, same machine; peak RSS 14 MB, 53479 trie nodes
