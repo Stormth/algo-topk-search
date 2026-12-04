@@ -153,9 +153,9 @@ bin\search.exe --db data\sample\reference.tsv --query data\sample\queries.tsv --
 bin\search.exe --db student_data\01_search\medium_10k\reference.tsv --query student_data\01_search\medium_10k\queries.tsv --k 4 --out results_medium.tsv
 ```
 
-## 实验记录：暴力基线耗时
+## 实验记录
 
-见 `experiments/bruteforce_timing.tsv`（g++ -O2，本机）：
+### 暴力基线（Windows + g++ 8.1，见 `experiments/bruteforce_timing.tsv`）
 
 | 数据集 | 规模 | 耗时 |
 |---|---|---|
@@ -163,6 +163,15 @@ bin\search.exe --db student_data\01_search\medium_10k\reference.tsv --query stud
 | large_100k | 100,000 × 500 | **65.45 s** |
 
 正确性抽查：large_100k 上 500 个查询的 rank 1 均为 overlap = 45（与数据包埋入的目标特征数一致）。
+
+### 两个版本对比（同一台机器：macOS arm64 + Apple clang -O2）
+
+| 数据集 | 暴力版 | 索引版 | 加速 | 峰值内存（暴力 / 索引） |
+|---|---|---|---|---|
+| medium_10k（10,000 × 200） | 1.24 s | **0.050 s** | **25×** | 24 MB / 4.6 MB |
+| large_100k（100,000 × 500） | 48.66 s | **0.77 s** | **63×** | 247 MB / 14 MB |
+
+原始数据见 `experiments/indexed_timing.tsv`。Windows 上基线 65.45 s 与本机 48.66 s 同量级，加速比可类比。
 
 ## 索引版：前缀树（trie）
 
@@ -196,14 +205,9 @@ fc /b results_bf.tsv results_ix.tsv
 
 实测两份结果逐字节一致，且与 `data/large_100k_results.tsv`、`data/medium_10k_results.tsv` 也完全一致。
 
-### 性能对比
+### 性能
 
-同一台机器（macOS arm64，Apple clang -O2）实测；Windows 上基线 65.45 s 与本机 48.66 s 同量级，加速比可类比。原始数据见 `experiments/indexed_timing.tsv`。
-
-| 数据集 | 暴力版 | 索引版 | 加速 | 峰值内存（暴力 / 索引） |
-|---|---|---|---|---|
-| medium_10k（10,000 × 200） | 1.24 s | **0.050 s** | 25× | 24 MB / 4.6 MB |
-| large_100k（100,000 × 500） | 48.66 s | **0.77 s** | 63× | 247 MB / 14 MB |
+与暴力版的耗时、内存对比见上文「实验记录 → 两个版本对比」。
 
 ## 目录结构
 
