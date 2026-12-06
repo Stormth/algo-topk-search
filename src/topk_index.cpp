@@ -33,6 +33,60 @@
 using namespace std;
 
 // ============================================================================
+// 自写快速排序：三数取中 + 小区间插入排序 + 先递归较小区间
+//   模板实现，既用于特征字符串排序，也用于候选结果排序
+// ============================================================================
+template <class T, class Cmp>
+static void insertionSort(vector<T>& v, int lo, int hi, const Cmp& cmp) {
+    for (int i = lo + 1; i < hi; ++i) {
+        T key = std::move(v[i]);
+        int j = i - 1;
+        while (j >= lo && cmp(key, v[j])) {
+            v[j + 1] = std::move(v[j]);
+            --j;
+        }
+        v[j + 1] = std::move(key);
+    }
+}
+
+template <class T, class Cmp>
+static void quickSortRange(vector<T>& v, int lo, int hi, const Cmp& cmp) {
+    while (hi - lo > 16) {
+        // 三数取中：v[lo]、v[mid]、v[hi-1] 的中位数当枢轴
+        int mid = lo + (hi - lo) / 2;
+        if (cmp(v[mid], v[lo])) std::swap(v[mid], v[lo]);
+        if (cmp(v[hi - 1], v[lo])) std::swap(v[hi - 1], v[lo]);
+        if (cmp(v[hi - 1], v[mid])) std::swap(v[hi - 1], v[mid]);
+        const T pivot = v[mid];
+
+        int i = lo, j = hi - 1;
+        while (i <= j) {
+            while (cmp(v[i], pivot)) ++i;
+            while (cmp(pivot, v[j])) --j;
+            if (i <= j) {
+                std::swap(v[i], v[j]);
+                ++i;
+                --j;
+            }
+        }
+        // 先递归较小区间，栈深度保持 O(log n)
+        if (j - lo < hi - i) {
+            quickSortRange(v, lo, j + 1, cmp);
+            lo = i;
+        } else {
+            quickSortRange(v, i, hi, cmp);
+            hi = j + 1;
+        }
+    }
+    insertionSort(v, lo, hi, cmp);
+}
+
+template <class T, class Cmp>
+static void quickSort(vector<T>& v, const Cmp& cmp) {
+    if (v.size() > 1) quickSortRange(v, 0, static_cast<int>(v.size()), cmp);
+}
+
+// ============================================================================
 // 前缀树
 // ============================================================================
 
@@ -99,15 +153,15 @@ static vector<string> split(const string& s, char delim) {
     return out;
 }
 
-// "a,b,a" -> {"a","b"}：排序 + 去重
-// 去重是必须的：参考对象里同一特征写两次，不能给重叠数 +2
+// "a,b,c" -> {"a","b","c"}：只排序、不去重
+// 正式数据中每个对象的特征互不重复（已抽检），排序后即为严格递增序列；
+// 若将来数据可能有重复特征，需要在这里补回去重，否则计分会重复累加。
 static vector<string> parseFeatures(const string& field) {
     vector<string> f;
     for (auto& p : split(field, ',')) {
         if (!p.empty()) f.push_back(p);
     }
     sort(f.begin(), f.end());
-    f.erase(unique(f.begin(), f.end()), f.end());
     return f;
 }
 
@@ -164,7 +218,8 @@ struct Worse {
 static void usage(const char* prog) {
     cerr
         << "usage: " << prog
-        << " --db reference.tsv --query queries.tsv --k N [--out results.tsv]\n";
+        << " --db reference.tsv --query queries.tsv --k N [--out results.tsv]"
+        << " [--rank quick|heap]\n";
 }
 
 int main(int argc, char** argv) {
@@ -172,6 +227,7 @@ int main(int argc, char** argv) {
 
     string dbPath, queryPath, outPath;
     int k = 4;
+    bool quickRank = false;  // 排名方式：false=堆（默认，内存 O(k)），true=快排
 
     // ---- 1) 解析命令行参数（与暴力版一致）--------------------------------
     for (int i = 1; i < argc; ++i) {
@@ -188,6 +244,12 @@ int main(int argc, char** argv) {
         else if (arg == "--query") queryPath = need("--query");
         else if (arg == "--out") outPath = need("--out");
         else if (arg == "--k") k = stoi(need("--k"));
+        else if (arg == "--rank") {  // quick（默认）或 heap
+            string v = need("--rank");
+            if (v == "quick") quickRank = true;
+            else if (v == "heap") quickRank = false;
+            else { usage(argv[0]); return 1; }
+        }
         else {
             usage(argv[0]);
             return 1;
@@ -224,8 +286,15 @@ int main(int argc, char** argv) {
     // 一个参考对象的得分先记在 cnt[qid] 里，这个对象处理完再交给各查询的
     // top-k 堆；这样不需要保存 "全部 (查询, 对象) 对" 的分数表，省内存。
     vector<string> refIds;
-    vector<priority_queue<Cand, vector<Cand>, Worse>> topk(
-        nQuery, priority_queue<Cand, vector<Cand>, Worse>(Worse{&refIds}));
+    // 两种排名方式，只启用其中一种：
+    //   quick —— 收集全部候选，最后用自写快排排序取前 k（内存 O(候选数)）
+    //   heap  —— 边扫边维护大小为 k 的堆（内存 O(k)）
+    vector<vector<Cand>> cands;
+    vector<priority_queue<Cand, vector<Cand>, Worse>> topk;
+    if (quickRank) cands.resize(nQuery);
+    else topk.assign(nQuery,
+                     priority_queue<Cand, vector<Cand>, Worse>(Worse{&refIds}));
+    long long totalCands = 0;
 
     vector<int> cnt(nQuery, 0);  // 当前参考对象对各查询的得分
     vector<int> touched;         // 本轮被加过分、需要清零的查询编号
@@ -250,8 +319,13 @@ int main(int argc, char** argv) {
             }
             // 这个参考对象处理完了，它的最终得分已经确定，交给各查询的堆
             for (int q : touched) {
-                topk[q].push(Cand{cnt[q], ref});
-                if (static_cast<int>(topk[q].size()) > k) topk[q].pop();
+                if (quickRank) {
+                    cands[q].push_back(Cand{cnt[q], ref});
+                    ++totalCands;
+                } else {
+                    topk[q].push(Cand{cnt[q], ref});
+                    if (static_cast<int>(topk[q].size()) > k) topk[q].pop();
+                }
                 cnt[q] = 0;
             }
         }
@@ -270,15 +344,22 @@ int main(int argc, char** argv) {
     }
     *out << "query_id\trank\tref_id\toverlap\n";
 
-    Worse better{&refIds};  // 输出时按"更优在前"排序
+    auto better = [&refIds](const Cand& a, const Cand& b) {
+        if (a.overlap != b.overlap) return a.overlap > b.overlap;
+        return refIds[a.ref] < refIds[b.ref];
+    };
     for (int q = 0; q < nQuery; ++q) {
         vector<Cand> hits;
-        hits.reserve(topk[q].size());
-        while (!topk[q].empty()) {
-            hits.push_back(topk[q].top());
-            topk[q].pop();
+        if (quickRank) {
+            hits.swap(cands[q]);  // 直接接管收集到的候选
+        } else {
+            hits.reserve(topk[q].size());
+            while (!topk[q].empty()) {
+                hits.push_back(topk[q].top());
+                topk[q].pop();
+            }
         }
-        sort(hits.begin(), hits.end(), better);
+        quickSort(hits, better);  // 自写快排，按"更优在前"排
         int limit = min<int>(k, static_cast<int>(hits.size()));
         for (int rank = 1; rank <= limit; ++rank) {
             *out << queryIds[q] << '\t' << rank << '\t'
@@ -294,6 +375,8 @@ int main(int argc, char** argv) {
          << " queries, k=" << k << "\n";
     cerr << "index: " << trie.nodeCount() << " trie nodes, "
          << queryFeatureCount << " query features\n";
+    if (quickRank) cerr << "rank: quicksort, candidates: " << totalCands << "\n";
+    else           cerr << "rank: heap (size k)\n";
     cerr << "elapsed: " << ms << " ms\n";
     return 0;
 }

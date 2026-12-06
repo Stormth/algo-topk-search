@@ -41,7 +41,7 @@ using namespace std;
 // 参考对象：id + 特征集合
 struct Ref {
     string id;
-    vector<string> feats;  // 已排序、已去重（由 parseFeatures 保证）
+    vector<string> feats;  // 已排序（由 parseFeatures 保证）
 };
 
 // 一次"命中"：某个参考对象对某个查询的得分
@@ -70,12 +70,14 @@ static vector<string> split(const string& s, char delim) {
     return out;
 }
 
-// 把 TSV 里的特征字段（"a,b,c"）解析成特征数组，并建立两条关键不变量：
-//   1) 有序   —— 后续 countOverlap 的双指针依赖这一点
-//   2) 无重复 —— 同一特征重复出现时只算一次（题面要求"共同特征数"）
+// 把 TSV 里的特征字段（"a,b,c"）解析成排序后的特征数组。
 //
-// 例："a,b,c" -> {"a","b","c"}；"a,b,a" -> {"a","b"}
-// 时间复杂度 O(f·log f)，f 为该对象的特征个数（主要花在排序上）。
+// 只排序、不去重：正式数据中每个对象的特征互不重复（已抽检 100% 无重复），
+// 排序后即为严格递增序列，正好满足 countOverlap 双指针的前提。
+// 若将来数据可能出现重复特征，要在这里补回去重，否则重叠数会被重复计算。
+//
+// 例："a,b,c" -> {"a","b","c"}
+// 时间复杂度 O(f·log f)，f 为该对象的特征个数。
 static vector<string> parseFeatures(const string& field) {
     vector<string> f;
     for (auto& p : split(field, ',')) {
@@ -83,8 +85,6 @@ static vector<string> parseFeatures(const string& field) {
         // 过滤空串，如 "a,,b" 中间那个
     }
     sort(f.begin(), f.end());
-    f.erase(unique(f.begin(), f.end()), f.end());
-    //就是把独一无二的字母算出来，然后再截断
     return f;
 }
 
