@@ -17,11 +17,20 @@
 //   ./search --db data/sample/reference.tsv --query data/sample/queries.tsv \
 //            --k 4 --out results.tsv
 //
+//   默认用归并求交；加 --intersect binary 可切换到"逐元素二分查找"的
+//   对照实现（用于实验，不推荐作为默认路径）。
+//
 // 【说明】
 //   本版本不建索引：对每个查询都要扫描全部参考对象，用作正确性基准和性能
 //   下限。后续的倒排索引版（inverted index）与它对比。
-//   复杂度：O((R+Q)·f·log f + Q·R·f + Q·R·log R)，其中 R = 参考对象数，
-//           Q = 查询数，f = 平均特征数。10 万 × 500 规模下约 65 秒。
+//   内层交集有两种实现：
+//     merge  —— 双指针归并，O(|a|+|b|)，两个集合长度相近时最快（默认）；
+//     binary —— 对较短数组的每个元素在较长数组里二分查找，
+//               O(min(|a|,|b|)·log max(|a|,|b|))，只在长度悬殊时占优。
+//   课程数据查询/对象特征数为 33/40、55/60，长度相近，实测 binary 反而
+//   慢 2.2~2.3 倍；保留它是为了让实验数据说话，而不是凭直觉选算法。
+//   复杂度：O((R+Q)·f·log f + Q·R·f + Q·R·log R)（merge），其中
+//           R = 参考对象数，Q = 查询数，f = 平均特征数。
 // ============================================================================
 #include <algorithm>
 #include <cstdlib>
@@ -73,7 +82,7 @@ static vector<string> split(const string& s, char delim) {
 // 把 TSV 里的特征字段（"a,b,c"）解析成排序后的特征数组。
 //
 // 只排序、不去重：正式数据中每个对象的特征互不重复（已抽检 100% 无重复），
-// 排序后即为严格递增序列，正好满足 countOverlap 双指针的前提。
+// 排序后即为严格递增序列，正好满足 countOverlapMerge 双指针的前提。
 // 若将来数据可能出现重复特征，要在这里补回去重，否则重叠数会被重复计算。
 //
 // 例："a,b,c" -> {"a","b","c"}
@@ -98,14 +107,40 @@ static vector<string> parseFeatures(const string& field) {
 //
 // 时间复杂度 O(|a| + |b|)，额外空间 O(1)。
 // 例：{a,b,f,x} ∩ {a,b,c,d} = {a,b}，返回 2
-static int countOverlap(const vector<string>& a,
-                        const vector<string>& b) {
+static int countOverlapMerge(const vector<string>& a,
+                             const vector<string>& b) {
     size_t i = 0, j = 0;
     int cnt = 0;
     while (i < a.size() && j < b.size()) {       // 任一数组走完即结束
         if (a[i] == b[j]) { ++cnt; ++i; ++j; }   // 共同特征
         else if (a[i] < b[j]) ++i;               // a 落后，追一个
         else ++j;                                // b 落后，追一个
+    }
+    return cnt;
+}
+
+// 二分查找求交（对照实验用）。
+//
+// 遍历较短数组的每个元素，在较长数组里做 binary_search；两个数组都必须
+// 已排序（parseFeatures 保证）。代价 O(min(|a|,|b|) · log max(|a|,|b|))。
+//
+// 为什么默认不用它：
+//   当 |a| ≈ |b| 时，归并每比较一次至少排除一个元素，总比较次数约
+//   |a|+|b|；二分则对每个元素都花 log 次比较，总次数反而更多。
+//   以课程数据为例：33 个查询特征 × log2(40) ≈ 198 次，而归并约 72 次；
+//   55 × log2(60) ≈ 330 次，而归并约 114 次。
+//   它只在"查询远短于对象"（如 5 vs 60）时才可能更快。
+static int countOverlapBinary(const vector<string>& a,
+                              const vector<string>& b) {
+    // 让 small 指向较短的那个，减少二分次数
+    const vector<string>* small = &a;
+    const vector<string>* large = &b;
+    if (small->size() > large->size()) swap(small, large);
+
+    int cnt = 0;
+    for (const auto& x : *small) {
+        // binary_search 只回答"在不在"；特征无重复，命中一次计 1 分
+        if (binary_search(large->begin(), large->end(), x)) ++cnt;
     }
     return cnt;
 }
@@ -154,7 +189,8 @@ static vector<pair<string, string>> readTwoColTsv(
 static void usage(const char* prog) {
     cerr
         << "usage: " << prog
-        << " --db reference.tsv --query queries.tsv --k N [--out results.tsv]\n";
+        << " --db reference.tsv --query queries.tsv --k N [--out results.tsv]"
+        << " [--intersect merge|binary]\n";
 }
 
 // ============================================================================
@@ -163,6 +199,7 @@ static void usage(const char* prog) {
 
 int main(int argc, char** argv) {
     string dbPath, queryPath, outPath;
+    string intersectName = "merge";  // 交集算法：merge（默认）或 binary
     int k = 4;  // 每个查询默认取前 4 名
 
     // ---- 1) 解析命令行参数 -------------------------------------------------
@@ -183,6 +220,7 @@ int main(int argc, char** argv) {
         else if (arg == "--query") queryPath = need("--query");
         else if (arg == "--out") outPath = need("--out");
         else if (arg == "--k") k = stoi(need("--k"));  // 注意：非数字会抛异常
+        else if (arg == "--intersect") intersectName = need("--intersect");
         else {  // 不认识的选项
             usage(argv[0]);
             return 1;
@@ -190,6 +228,18 @@ int main(int argc, char** argv) {
     }
     // 必填项检查：库和查询必须有，k 必须为正
     if (dbPath.empty() || queryPath.empty() || k <= 0) {
+        usage(argv[0]);
+        return 1;
+    }
+
+    // 交集算法只接受两种取值；拼错时尽早报错，避免跑到一半才发现
+    bool useBinary = false;
+    if (intersectName == "merge") {
+        useBinary = false;
+    } else if (intersectName == "binary") {
+        useBinary = true;
+    } else {
+        cerr << "error: --intersect must be merge or binary\n";
         usage(argv[0]);
         return 1;
     }
@@ -233,9 +283,19 @@ int main(int argc, char** argv) {
     hits.reserve(refs.size());  // 命中数最多等于库大小；预留后每轮不再重新分配
     for (auto& q : queries) {
         hits.clear();  // 只清元素、保留已分配的容量，避免 Q 次重复申请内存
-        for (auto& r : refs) {  // 全库扫描 O(R)
-            int ov = countOverlap(q.second, r.feats);
-            if (ov > 0) hits.push_back({r.id, ov});  // 剪枝：0 分不可能进榜
+        // 两种内层实现的候选集完全相同（都是全库），区别只在每次交集花
+        // 多少次比较。按查询分支而不是按对象分支：每个查询只判断一次，
+        // 内层循环保持紧凑，默认 merge 路径的性能不受影响。
+        if (useBinary) {
+            for (auto& r : refs) {  // 全库扫描 O(R)
+                int ov = countOverlapBinary(q.second, r.feats);
+                if (ov > 0) hits.push_back({r.id, ov});
+            }
+        } else {
+            for (auto& r : refs) {  // 全库扫描 O(R)
+                int ov = countOverlapMerge(q.second, r.feats);
+                if (ov > 0) hits.push_back({r.id, ov});
+            }
         }
         // 排序规则：overlap 降序；并列时 ref_id 升序。
         // 必须有确定的 tie-break，否则同分对象的先后顺序会依赖排序实现细节，
@@ -256,6 +316,7 @@ int main(int argc, char** argv) {
 
     // ---- 6) 收尾 -----------------------------------------------------------
     // 统计信息走 stderr，不污染结果流
+    cerr << "intersect: " << intersectName << "\n";
     cerr << "done: " << refs.size() << " refs, " << queries.size()
          << " queries, k=" << k << "\n";
     return 0;

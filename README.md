@@ -7,6 +7,8 @@ Top-k 特征重叠检索工具：给定参考对象数据库与查询特征集�
 - **暴力基线（bruteforce，`src/main.cpp`）**：对每个查询扫描全部参考对象并计算特征交集大小，用于验证正确性与记录性能基线。
 - **前缀树索引版（trie index，`src/topk_index.cpp`）**：只把查询特征插入字母树，参考库只扫一遍即可给所有查询计分；10 万级数据耗时约 0.77 s，比基线快约 60 倍。
 
+暴力版还提供 `--intersect binary` 的二分求交对照模式（默认 `merge`），用于回答“把内层归并换成二分会不会更快”。实测在课程数据上反而慢 2.2~2.3 倍，见下文实验记录。
+
 ## 环境要求
 
 - C++17 编译器（测试环境：g++ 8.1.0 / MinGW-w64，Windows；另在 macOS + Apple clang 上验证）
@@ -76,7 +78,7 @@ bin\search.exe --db student_data\01_search\medium_10k\reference.tsv --query stud
 ## 参数说明
 
 ```powershell
-bin\search.exe --db <reference.tsv> --query <queries.tsv> --k <N> --out <results.tsv>
+bin\search.exe --db <reference.tsv> --query <queries.tsv> --k <N> [--out <results.tsv>] [--intersect merge|binary]
 ```
 
 | 参数 | 说明 |
@@ -85,6 +87,7 @@ bin\search.exe --db <reference.tsv> --query <queries.tsv> --k <N> --out <results
 | `--query` | 查询文件（TSV） |
 | `--k` | 每个查询返回的最匹配对象数（正整数，默认 4） |
 | `--out` | 输出结果文件（省略则打印到标准输出） |
+| `--intersect` | 仅暴力版：交集算法，`merge`（默认，双指针归并）或 `binary`（逐元素二分查找，对照实验用） |
 | `--rank` | 仅索引版：排名方式，`heap`（默认，大小为 k 的堆）或 `quick`（收集候选 + 自写快排，用于对照实验） |
 
 ## 输入格式
@@ -175,6 +178,53 @@ bin\search.exe --db student_data\01_search\medium_10k\reference.tsv --query stud
 
 原始数据见 `experiments/indexed_timing.tsv`。Windows 上基线 65.45 s 与本机 48.66 s 同量级，加速比可类比。
 
+### 二分求交对照（负结果）
+
+暴力版的 `--intersect` 选项可以在两种内层交集实现之间切换：
+
+- `merge`（默认）：双指针归并，代价 `O(f_q + f_r)`；
+- `binary`：遍历较短数组，在较长数组里 `binary_search`，代价
+  `O(min(f_q,f_r) · log max(f_q,f_r))`。
+
+两种实现的候选集完全相同（都扫描全库），所以这是纯粹的“内层比较次数”对照：
+
+| 数据集 | 归并（默认） | 二分 | 倍数 | 峰值内存 |
+|---|---|---|---|---|
+| medium_10k（10,000 × 200） | 1.25 s | 2.87 s | **2.30× 慢** | 25 MB |
+| large_100k（100,000 × 500） | 50.88 s | 112.84 s | **2.22× 慢** | 248 MB |
+
+两种模式输出逐字节一致。原始数据见 `experiments/intersection_timing.tsv`。
+本对照不建索引，两种模式的预处理（读文件、解析、排序）完全相同，耗时差异
+全部来自查询阶段；表中记录的是端到端总耗时。不同批次耗时有约 5% 的波动
+（机器负载、缓存状态），横向比较看倍数即可。
+
+原因：课程数据每个查询有 33（medium）/55（large）个特征，每个对象有
+40/60 个特征，两边长度相近。归并每比较一次至少排除一个元素，总共约
+`f_q+f_r` 次；二分对每个查询特征都要花 `log₂ f_r` 次，总共约
+`f_q·log₂ f_r` 次，比较次数约为归并的 2.7~2.9 倍。
+
+二分只在“查询远短于对象”时占优。用 large_100k 的参考库，从课程查询中
+按等距抽取 5/10/20/40/55 个特征，每组 50 条，只计交集、不含 top-k 和输出，实测：
+
+| 查询特征数 | 5 | 10 | 20 | 40 | 55 |
+|---|---|---|---|---|---|
+| 二分 / 归并 | **0.73×** | 1.13× | 1.59× | 2.11× | 2.37× |
+
+即 `f_q≈5` 时二分快约 27%，到 10 个特征已经变慢，40 个以上慢一倍多。
+原始数据见 `experiments/intersection_crossover.tsv`。
+
+结论：二分求交不是“更高级的查找”，用错位置会负优化。它真正有价值的位置
+是“排序后定位 posting 区间”这类**缩小候选集**的场景，而不是替换两个
+60 元素数组之间的归并——这也正是下一节 trie 索引版能快 50~60 倍的原因。
+
+验证两种交集实现结果一致：
+
+```powershell
+bin\search.exe --db student_data\01_search\large_100k\reference.tsv --query student_data\01_search\large_100k\queries.tsv --k 4 --intersect merge  --out results_merge.tsv
+bin\search.exe --db student_data\01_search\large_100k\reference.tsv --query student_data\01_search\large_100k\queries.tsv --k 4 --intersect binary --out results_binary.tsv
+fc /b results_merge.tsv results_binary.tsv
+```
+
 ## 索引版：前缀树（trie）
 
 `src/topk_index.cpp` 是索引版实现，命令行参数与输出格式和暴力版完全一致。
@@ -230,3 +280,4 @@ search_tool/
 - [x] 前缀树索引：预处理建索引 + 扫描计票，与基线逐字节对拍一致
 - [x] Top-k 优化：大小为 k 的堆选择
 - [x] 预处理时间 / 查询时间 / 内存对比实验（见 `experiments/indexed_timing.tsv`）
+- [x] 二分求交对照实验：长度相近时比归并慢 2.2~2.3 倍，并测出“短查询才占优”的交叉点（见 `experiments/intersection_*.tsv`）

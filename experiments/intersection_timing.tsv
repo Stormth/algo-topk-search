@@ -1,0 +1,5 @@
+date	method	dataset	refs	queries	k	seconds	notes
+2026-12-12	bruteforce-merge	medium_10k	10000	200	4	1.25	clang -O2, macOS arm64; total incl. parse; peak RSS 25 MB
+2026-12-12	bruteforce-binary	medium_10k	10000	200	4	2.87	clang -O2, same machine; total incl. parse; peak RSS 25 MB
+2026-12-12	bruteforce-merge	large_100k	100000	500	4	50.88	clang -O2, macOS arm64; total incl. parse; peak RSS 248 MB
+2026-12-12	bruteforce-binary	large_100k	100000	500	4	112.84	clang -O2, same machine; total incl. parse; peak RSS 248 MB

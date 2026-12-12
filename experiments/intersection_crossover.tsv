@@ -1,0 +1,6 @@
+date	query_features	merge_ms	binary_ms	binary_over_merge	notes
+2026-12-12	5	1474.18	1074.52	0.73	50 queries, large_100k refs; intersection only, no top-k/output
+2026-12-12	10	1817.65	2062.88	1.13	50 queries, large_100k refs; intersection only, no top-k/output
+2026-12-12	20	2556.35	4057.23	1.59	50 queries, large_100k refs; intersection only, no top-k/output
+2026-12-12	40	3810.34	8034.48	2.11	50 queries, large_100k refs; intersection only, no top-k/output
+2026-12-12	55	4615.71	10939.20	2.37	50 queries, large_100k refs; intersection only, no top-k/output
