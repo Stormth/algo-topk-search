@@ -1,0 +1,7 @@
+date	method	dataset	refs	queries	k	seconds	peak_mb	notes
+2026-12-12	merge	medium_10k	10000	200	4	1.24	23.5	clang -O2, macOS arm64; total incl. parse/output
+2026-12-12	binary	medium_10k	10000	200	4	2.64	23.5	clang -O2, same machine; total incl. parse/output
+2026-12-12	trie	medium_10k	10000	200	4	0.06	4.4	clang -O2, same machine; total incl. parse/output
+2026-12-12	merge	large_100k	100000	500	4	48.62	236.7	clang -O2, macOS arm64; total incl. parse/output
+2026-12-12	binary	large_100k	100000	500	4	107.44	236.7	clang -O2, same machine; total incl. parse/output
+2026-12-12	trie	large_100k	100000	500	4	0.77	14.4	clang -O2, same machine; total incl. parse/output
